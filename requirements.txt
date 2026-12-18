@@ -1,0 +1,11 @@
+# Validated Python 3.11/3.12/3.13/3.14 Intel XPU environment for DeepSymm.
+# Install into a clean virtual environment with:
+#   python -m pip install -r requirements.txt
+#
+# The oneAPI compiler is installed separately.
+# This file selects the PyTorch XPU stable index and pins torch 2.16.0+xpu
+# (transitive runtime dependencies are resolved automatically by pip).
+--index-url https://download.pytorch.org/whl/xpu
+
+numpy
+torch==2.16.0+xpu

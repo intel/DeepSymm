@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+
+export ISHMEM_IB_ENABLE_IBGDA=1 && export ISHMEM_IBGDA_DIRECT_DOORBELL=1 && export ISHMEM_ENABLE_GPU_IPC=0 && export ISHMEM_ENABLE_ACCESSIBLE_HOST_HEAP=1 && export ISHMEM_SYMMETRIC_SIZE=670108864 && export ZE_ENABLE_PCI_ID_DEVICE_ORDER=1 && export ISHMEM_IBGDA_QPS_PER_PE=1 && export ISHMEM_IBGDA_DB_BATCH_SIZE=0 && export ISHMEM_IBGDA_BAR_BACKEND=igub && export I_MPI_FABRICS=shm && export ISHMEM_DEBUG=0 && export PYTHONPATH=$PWD:${PYTHONPATH:-} && export MASTER_PORT=29612 && export I_MPI_MPCP_SERVER_PORT=29613 && export PYTHONUNBUFFERED=1 && export ZE_AFFINITY_MASK=5,6 && timeout 120 python -u tests/test_low_latency.py --num-processes 2 --num-tokens 128 --hidden 7168 --num-topk 2 --num-experts 4

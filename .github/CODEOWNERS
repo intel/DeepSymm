@@ -1,0 +1,6 @@
+# Code owners are automatically requested for review.
+# Code owners are not automatically requested to review draft pull requests.
+
+# For all files
+* @zhangxiaoli73 @leizhenyuan
+/.github/ @XumingGai

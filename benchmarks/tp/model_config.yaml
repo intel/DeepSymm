@@ -1,0 +1,1363 @@
+# MoE-TP Benchmark API Config
+#
+# This file is the single source of truth for the test cases that
+# `run.sh` executes. Each entry under `async_tp` / `moe_tp` fully describes
+# one `run_case_by_ranks` invocation; `tools/print_model_config.py` turns a
+# requested table into TSV rows that `run.sh` loops over to build and run
+# the actual command. To add/remove/change a benchmark case, edit this
+# file only — no changes to `run.sh` are needed.
+#
+# Field reference
+# ----------------
+# async_tp entries:
+#   api          fully qualified primitive under test (used in the report title)
+#   workload     logical workload name (e.g. "Qwen3-235B")
+#   parallelism  parallel layout label (e.g. "TP4", "TP4PP2")
+#   nranks       world size passed to the launcher (`-n`); for TP4PP2 the
+#                kernel only consumes the TP dimension, so nranks=4
+#   script       test entrypoint, relative to repo root
+#   m / n / k    matmul dimensions; A=[m,k], B=[k,n]
+#   extra_args   extra CLI flags appended to the script invocation (list)
+#   a / b / a_scale / b_scale / output
+#                tensor shape/dtype, for documentation only (not parsed
+#                into the command)
+#   note         free-text annotation shown in report titles (null if none)
+#
+# moe_tp entries:
+#   api          fully qualified primitive under test
+#   workload / parallelism / nranks / script / extra_args  — same as above
+#   env          environment variables exported before the script runs;
+#                omit a key to leave it unset (script uses its own default)
+#   input_hidden / topk_weight / topk_ids / scales_input / num_experts / output
+#                tensor shape/dtype, for documentation only
+#   note         free-text annotation shown in report titles (null if none)
+#
+# `tests/test_symm_buffer_fusion_perf.py` exercises
+# `allgather_local_permute_fusion` + `unpermute_reducescatter_fusion` in one
+# run. `tests/test_symm_buffer_with_scale.py` exercises
+# `allgather_local_permute_fusion_with_scale` for FP4/FP8-with-scale schemes.
+#
+# Notes:
+# - DeepSeek V4 workloads intentionally have no plain (non-scaled)
+#   `fusion_perf` entry in moe_tp: only `allgather_local_permute_fusion_with_scale`
+#   (FP4/FP8-with-scale) is defined for them; the bf16 combine stage is
+#   covered by the same `_with_scale` script/run.
+# - `FUSION_RING_DISPATCH` / `FUSION_RING_COMBINE` ring policy (ring=default /
+#   on / off) is applied uniformly by run.sh on top of every entry via
+#   `run_case_by_ranks`; it is not part of this config.
+# - Entries noted "historical: originally TP8, reduced to TP4" are kept for
+#   report continuity; remove them once no longer needed.
+
+async_tp:
+  # --- TP2 reduce-scatter: M=4096, N=2048, K=2048 ---
+  - api: deep_symm.async_tp.fused_matmul_reduce_scatter
+    workload: TP2 BF16 benchmark
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_matmul_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 2048
+    extra_args: []
+    a: "[4096,2048]@bfloat16"
+    b: "[2048,2048]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[2048,2048]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: TP2 MXFP8 benchmark
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 2048
+    extra_args: ["--scale_mode", "mxfp8"]
+    a: "[4096,2048]@float8_e4m3fn"
+    b: "[2048,2048]@float8_e4m3fn"
+    a_scale: "[4096,64]@float8_e8m0fnu"
+    b_scale: "[2048,64]@float8_e8m0fnu"
+    output: "[2048,2048]@bfloat16"
+    note: null
+
+  # --- Qwen3-235B TP4 ---
+  - api: deep_symm.async_tp.fused_all_gather_matmul
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_allgather_matmul.py
+    m: 896
+    n: 2304
+    k: 4096
+    extra_args: []
+    a: "[896,4096]@bfloat16"
+    b: "[4096,2304]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[3584,2304]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_matmul_reduce_scatter
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_matmul_reducescatter.py
+    m: 3584
+    n: 4096
+    k: 2048
+    extra_args: []
+    a: "[3584,2048]@bfloat16"
+    b: "[2048,4096]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[896,4096]@bfloat16"
+    note: null
+
+  # --- Qwen3-235B TP8 ---
+  - api: deep_symm.async_tp.fused_all_gather_matmul
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_fused_allgather_matmul.py
+    m: 448
+    n: 1152
+    k: 4096
+    extra_args: []
+    a: "[448,4096]@bfloat16"
+    b: "[4096,1152]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[3584,1152]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_matmul_reduce_scatter
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_fused_matmul_reducescatter.py
+    m: 3584
+    n: 4096
+    k: 1024
+    extra_args: []
+    a: "[3584,1024]@bfloat16"
+    b: "[1024,4096]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[448,4096]@bfloat16"
+    note: null
+
+  # --- Qwen3-235B MXFP4 TP4 ---
+  # Uses float8_e8m0fnu (MXFP8/BlockWise1x32) scales. XCCL currently lacks
+  # float8_e8m0fnu collective support, so these substitute BlockWise1x128
+  # with FP32 scales (v2 UT: block-wise-sharded / block-fp8), the closest
+  # working recipe.
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: Qwen3-235B MXFP4
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 896
+    n: 2304
+    k: 4096
+    extra_args: ["--scale_mode", "block-wise-sharded"]
+    a: "[896,4096]@float4_e2m1fn_x2"
+    b: "[4096,2304]@float4_e2m1fn_x2"
+    a_scale: "[896,128]@float8_e8m0fnu"
+    b_scale: "[128,2304]@float8_e8m0fnu"
+    output: "[3584,2304]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: Qwen3-235B MXFP4
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 3584
+    n: 4096
+    k: 2048
+    extra_args: ["--scale_mode", "block-fp8"]
+    a: "[3584,2048]@float4_e2m1fn_x2"
+    b: "[2048,4096]@float4_e2m1fn_x2"
+    a_scale: "[3584,64]@float8_e8m0fnu"
+    b_scale: "[64,4096]@float8_e8m0fnu"
+    output: "[896,4096]@bfloat16"
+    note: null
+
+  # --- Qwen3-30B-A3B MXFP8 TP2 (hidden=2048) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: Qwen3-30B-A3B MXFP8
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 2048
+    n: 2560
+    k: 2048
+    extra_args: ["--scale_mode", "mxfp8-sharded"]
+    a: "[2048,2048]@float8_e4m3fn"
+    b: "[2048,2560]@float8_e4m3fn"
+    a_scale: "[2048,64]@float8_e8m0fnu"
+    b_scale: "[2560,64]@float8_e8m0fnu"
+    output: "[4096,2560]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: Qwen3-30B-A3B MXFP8
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 2048
+    extra_args: ["--scale_mode", "mxfp8"]
+    a: "[4096,2048]@float8_e4m3fn"
+    b: "[2048,2048]@float8_e4m3fn"
+    a_scale: "[4096,64]@float8_e8m0fnu"
+    b_scale: "[2048,64]@float8_e8m0fnu"
+    output: "[2048,2048]@bfloat16"
+    note: null
+
+  # --- Qwen3-30B-A3B MXFP8 TP4 (hidden=2048) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: Qwen3-30B-A3B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 1024
+    n: 1280
+    k: 2048
+    extra_args: ["--scale_mode", "mxfp8-sharded"]
+    a: "[1024,2048]@float8_e4m3fn"
+    b: "[2048,1280]@float8_e4m3fn"
+    a_scale: "[1024,64]@float8_e8m0fnu"
+    b_scale: "[1280,64]@float8_e8m0fnu"
+    output: "[4096,1280]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: Qwen3-30B-A3B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 1024
+    extra_args: ["--scale_mode", "mxfp8"]
+    a: "[4096,1024]@float8_e4m3fn"
+    b: "[1024,2048]@float8_e4m3fn"
+    a_scale: "[4096,32]@float8_e8m0fnu"
+    b_scale: "[2048,32]@float8_e8m0fnu"
+    output: "[1024,2048]@bfloat16"
+    note: null
+
+  # --- Qwen3-30B-A3B BF16 TP2 (hidden=2048) ---
+  - api: deep_symm.async_tp.fused_all_gather_matmul
+    workload: Qwen3-30B-A3B
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_allgather_matmul.py
+    m: 2048
+    n: 2560
+    k: 2048
+    extra_args: []
+    a: "[2048,2048]@bfloat16"
+    b: "[2048,2560]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[4096,2560]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_matmul_reduce_scatter
+    workload: Qwen3-30B-A3B
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_matmul_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 2048
+    extra_args: []
+    a: "[4096,2048]@bfloat16"
+    b: "[2048,2048]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[2048,2048]@bfloat16"
+    note: null
+
+  # --- Qwen3-30B-A3B BF16 TP4 (hidden=2048) ---
+  - api: deep_symm.async_tp.fused_all_gather_matmul
+    workload: Qwen3-30B-A3B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_allgather_matmul.py
+    m: 1024
+    n: 1280
+    k: 2048
+    extra_args: []
+    a: "[1024,2048]@bfloat16"
+    b: "[2048,1280]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[4096,1280]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_matmul_reduce_scatter
+    workload: Qwen3-30B-A3B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_matmul_reducescatter.py
+    m: 4096
+    n: 2048
+    k: 1024
+    extra_args: []
+    a: "[4096,1024]@bfloat16"
+    b: "[1024,2048]@bfloat16"
+    a_scale: "N/A"
+    b_scale: "N/A"
+    output: "[1024,2048]@bfloat16"
+    note: null
+
+  # --- HY3 FP8 TP2 (tensor-wise scale) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul
+    workload: HY3 FP8
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_allgather_scaled_matmul.py
+    m: 4096
+    n: 5120
+    k: 4096
+    extra_args: ["--scale_mode", "tensor-wise"]
+    a: "[4096,4096]@float8_e4m3"
+    b: "[4096,5120]@float8_e4m3"
+    a_scale: "[1]@float32"
+    b_scale: "[1]@float32"
+    output: "[8192,5120]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_reduce_scatter
+    workload: HY3 FP8
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_fused_scaled_matmul_reducescatter.py
+    m: 8192
+    n: 4096
+    k: 4096
+    extra_args: []
+    a: "[8192,4096]@float8_e4m3"
+    b: "[4096,4096]@float8_e4m3"
+    a_scale: "[1]@float32"
+    b_scale: "[1]@float32"
+    output: "[4096,4096]@bfloat16"
+    note: null
+
+  # --- HY3 FP8 TP4 ---
+  - api: deep_symm.async_tp.fused_scaled_matmul_reduce_scatter
+    workload: HY3 FP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_scaled_matmul_reducescatter.py
+    m: 4100
+    n: 4096
+    k: 2048
+    extra_args: []
+    a: "[4100,2048]@float8_e4m3"
+    b: "[2048,4096]@float8_e4m3"
+    a_scale: "[1]@float32"
+    b_scale: "[1]@float32"
+    output: "[1025,4096]@bfloat16"
+    note: null
+
+  # --- DeepSeek V4 Flash TP4 (MXFP4; see note above) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: DeepSeek V4 Flash
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 896
+    n: 1536
+    k: 4096
+    extra_args: ["--scale_mode", "block-wise-sharded"]
+    a: "[896,4096]@float4_e2m1fn_x2"
+    b: "[4096,1536]@float4_e2m1fn_x2"
+    a_scale: "[896,128]@float8_e8m0fnu"
+    b_scale: "[128,1536]@float8_e8m0fnu"
+    output: "[3584,1536]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: DeepSeek V4 Flash
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 3584
+    n: 4096
+    k: 2048
+    extra_args: ["--scale_mode", "block-fp8"]
+    a: "[3584,2048]@float4_e2m1fn_x2"
+    b: "[2048,4096]@float4_e2m1fn_x2"
+    a_scale: "[3584,64]@float8_e8m0fnu"
+    b_scale: "[64,4096]@float8_e8m0fnu"
+    output: "[896,4096]@bfloat16"
+    note: null
+
+  # --- DeepSeek V4 Pro TP4PP2 (MXFP4; kernel only consumes TP dim -> -n 4) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: DeepSeek V4 Pro
+    parallelism: TP4PP2
+    nranks: 4
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 896
+    n: 2048
+    k: 7168
+    extra_args: ["--scale_mode", "block-wise-sharded"]
+    a: "[896,7168]@float4_e2m1fn_x2"
+    b: "[7168,2048]@float4_e2m1fn_x2"
+    a_scale: "[896,224]@float8_e8m0fnu"
+    b_scale: "[224,2048]@float8_e8m0fnu"
+    output: "[3584,2048]@bfloat16"
+    note: "run_n=4 for TP4PP2"
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: DeepSeek V4 Pro
+    parallelism: TP4PP2
+    nranks: 4
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 3584
+    n: 7168
+    k: 4096
+    extra_args: ["--scale_mode", "block-fp8"]
+    a: "[3584,4096]@float4_e2m1fn_x2"
+    b: "[4096,7168]@float4_e2m1fn_x2"
+    a_scale: "[3584,128]@float8_e8m0fnu"
+    b_scale: "[128,7168]@float8_e8m0fnu"
+    output: "[896,7168]@bfloat16"
+    note: "run_n=4 for TP4PP2"
+
+  # --- DeepSeek V4 Pro TP8 (MXFP4) ---
+  - api: deep_symm.async_tp.fused_all_gather_scaled_matmul_v2
+    workload: DeepSeek V4 Pro
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_allgather_scaled_matmul_v2.py
+    m: 448
+    n: 2048
+    k: 7168
+    extra_args: ["--scale_mode", "block-wise-sharded"]
+    a: "[448,7168]@float4_e2m1fn_x2"
+    b: "[7168,2048]@float4_e2m1fn_x2"
+    a_scale: "[448,224]@float8_e8m0fnu"
+    b_scale: "[224,2048]@float8_e8m0fnu"
+    output: "[3584,2048]@bfloat16"
+    note: null
+  - api: deep_symm.async_tp.fused_scaled_matmul_v2_reduce_scatter
+    workload: DeepSeek V4 Pro
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_fused_scaled_matmul_v2_reducescatter.py
+    m: 3584
+    n: 7168
+    k: 2048
+    extra_args: ["--scale_mode", "block-fp8"]
+    a: "[3584,2048]@float4_e2m1fn_x2"
+    b: "[2048,7168]@float4_e2m1fn_x2"
+    a_scale: "[3584,64]@float8_e8m0fnu"
+    b_scale: "[64,7168]@float8_e8m0fnu"
+    output: "[448,7168]@bfloat16"
+    note: null
+
+moe_tp:
+  # Explicit SYMM_DTYPE=bfloat16 and the script default cover the same case.
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: TP2 BF16 benchmark
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 2048
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[2048,2048]@bfloat16"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,2048]@bfloat16"
+    note: null
+
+  # --- Qwen3-30B-A3B: allgather_local_permute_fusion + unpermute_reducescatter_fusion ---
+  # hidden=2048, experts=128, topk=8. The MXFP8 variant is covered by the
+  # in-UT fp8_dispatch sub-bench of test_symm_buffer_fusion_perf.py; the
+  # explicit bf16 run below covers the SYMM_DTYPE=bfloat16 case.
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-30B-A3B
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 2048
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[2048,2048]@bfloat16"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,2048]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-30B-A3B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 2048
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[1024,2048]@bfloat16"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,2048]@bfloat16"
+    note: null
+
+  # --- run_qwen.sh sweep: hidden=4096, TP4/TP8, MXFP8/BF16 ---
+  # The hidden=6144 commands repeat tokens/rank=1024 regardless of T;
+  # their unique TP4/TP8 combinations are covered by the HY4 entries below.
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 438
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[438,4096]@float8_e4m3fn"
+    topk_weight: "[438,8]@float32"
+    topk_ids: "[438,8]@int32"
+    scales_input: "[438,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[14016,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 439
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[439,4096]@float8_e4m3fn"
+    topk_weight: "[439,8]@float32"
+    topk_ids: "[439,8]@int32"
+    scales_input: "[439,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[14048,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 512
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[512,4096]@float8_e4m3fn"
+    topk_weight: "[512,8]@float32"
+    topk_ids: "[512,8]@int32"
+    scales_input: "[512,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[16384,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 875
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[875,4096]@float8_e4m3fn"
+    topk_weight: "[875,8]@float32"
+    topk_ids: "[875,8]@int32"
+    scales_input: "[875,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[28000,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 876
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[876,4096]@float8_e4m3fn"
+    topk_weight: "[876,8]@float32"
+    topk_ids: "[876,8]@int32"
+    scales_input: "[876,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[28032,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[1024,4096]@float8_e4m3fn"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "[1024,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[32768,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[2048,4096]@float8_e4m3fn"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "[2048,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[65536,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 438
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[438,4096]@float8_e4m3fn"
+    topk_weight: "[438,8]@float32"
+    topk_ids: "[438,8]@int32"
+    scales_input: "[438,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[28032,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 439
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[439,4096]@float8_e4m3fn"
+    topk_weight: "[439,8]@float32"
+    topk_ids: "[439,8]@int32"
+    scales_input: "[439,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[28096,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 512
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[512,4096]@float8_e4m3fn"
+    topk_weight: "[512,8]@float32"
+    topk_ids: "[512,8]@int32"
+    scales_input: "[512,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[32768,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 875
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[875,4096]@float8_e4m3fn"
+    topk_weight: "[875,8]@float32"
+    topk_ids: "[875,8]@int32"
+    scales_input: "[875,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[56000,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 876
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[876,4096]@float8_e4m3fn"
+    topk_weight: "[876,8]@float32"
+    topk_ids: "[876,8]@int32"
+    scales_input: "[876,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[56064,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[1024,4096]@float8_e4m3fn"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "[1024,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[65536,4096]@float8_e4m3fn"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[2048,4096]@float8_e4m3fn"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "[2048,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "[131072,4096]@float8_e4m3fn"
+    note: null
+
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 438
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[438,4096]@bfloat16"
+    topk_weight: "[438,8]@float32"
+    topk_ids: "[438,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[14016,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 439
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[439,4096]@bfloat16"
+    topk_weight: "[439,8]@float32"
+    topk_ids: "[439,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[14048,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 512
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[512,4096]@bfloat16"
+    topk_weight: "[512,8]@float32"
+    topk_ids: "[512,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[16384,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 875
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[875,4096]@bfloat16"
+    topk_weight: "[875,8]@float32"
+    topk_ids: "[875,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28000,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 876
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[876,4096]@bfloat16"
+    topk_weight: "[876,8]@float32"
+    topk_ids: "[876,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28032,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[1024,4096]@bfloat16"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[2048,4096]@bfloat16"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[65536,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 438
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[438,4096]@bfloat16"
+    topk_weight: "[438,8]@float32"
+    topk_ids: "[438,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28032,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 439
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[439,4096]@bfloat16"
+    topk_weight: "[439,8]@float32"
+    topk_ids: "[439,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28096,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 512
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[512,4096]@bfloat16"
+    topk_weight: "[512,8]@float32"
+    topk_ids: "[512,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 875
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[875,4096]@bfloat16"
+    topk_weight: "[875,8]@float32"
+    topk_ids: "[875,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[56000,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 876
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[876,4096]@bfloat16"
+    topk_weight: "[876,8]@float32"
+    topk_ids: "[876,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[56064,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[1024,4096]@bfloat16"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[65536,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 2048
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[2048,4096]@bfloat16"
+    topk_weight: "[2048,8]@float32"
+    topk_ids: "[2048,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[131072,4096]@bfloat16"
+    note: null
+
+  # --- allgather_local_permute_fusion + unpermute_reducescatter_fusion ---
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: HY3 FP8
+    parallelism: TP2
+    nranks: 2
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 4096
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 192
+      SYMM_DTYPE: float8_e4m3
+    input_hidden: "[4096,4096]@float8_e4m3"
+    topk_weight: "[4096,8]@float32"
+    topk_ids: "[4096,8]@int32"
+    scales_input: "N/A"
+    num_experts: 192
+    output: "[65536,4096]@float8_e4m3"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[896,4096]@bfloat16"
+    topk_weight: "[896,8]@float32"
+    topk_ids: "[896,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28672,4096]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: Qwen3-235B
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[896,4096]@bfloat16"
+    topk_weight: "[896,8]@float32"
+    topk_ids: "[896,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[28672,4096]@bfloat16"
+    note: "historical: originally TP8, reduced to TP4"
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: HY4
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 6144
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[1024,6144]@bfloat16"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[32768,6144]@bfloat16"
+    note: null
+  - api: "deep_symm.moe_tp.SymmBuffer.(allgather_local_permute_fusion,unpermute_reducescatter_fusion)"
+    workload: HY4
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_fusion_perf.py
+    extra_args: []
+    env:
+      SYMM_TOKENS_PER_RANK: 1024
+      SYMM_HIDDEN_SIZE: 6144
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+      SYMM_DTYPE: bfloat16
+    input_hidden: "[1024,6144]@bfloat16"
+    topk_weight: "[1024,8]@float32"
+    topk_ids: "[1024,8]@int32"
+    scales_input: "N/A"
+    num_experts: 128
+    output: "[65536,6144]@bfloat16"
+    note: null
+
+  # --- allgather_local_permute_fusion_with_scale: MXFP4 ---
+  # (hidden=float4_e2m1fn_x2, scale=float8_e8m0fnu)
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP4
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp4"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[896,4096]@float4_e2m1fn_x2"
+    topk_weight: "[896,8]@float32"
+    topk_ids: "[896,8]@int32"
+    scales_input: "[896,128]@float8_e8m0fnu"
+    num_experts: 128
+    output: "[28672,4096]@float4_e2m1fn_x2"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Flash
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp4"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,4096]@float4_e2m1fn_x2"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,128]@float8_e8m0fnu"
+    num_experts: 256
+    output: "[21504,4096]@float4_e2m1fn_x2"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro
+    parallelism: TP4PP2
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp4"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float4_e2m1fn_x2"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,224]@float8_e8m0fnu"
+    num_experts: 256
+    output: "[21504,7168]@float4_e2m1fn_x2"
+    note: "run_n=4 for TP4PP2"
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp4"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float4_e2m1fn_x2"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,224]@float8_e8m0fnu"
+    num_experts: 256
+    output: "[43008,7168]@float4_e2m1fn_x2"
+    note: null
+
+  # --- allgather_local_permute_fusion_with_scale: MXFP8 ---
+  # (hidden=float8_e4m3fn, scale=float8_e8m0fnu, group=32)
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[896,4096]@float8_e4m3fn"
+    topk_weight: "[896,8]@float32"
+    topk_ids: "[896,8]@int32"
+    scales_input: "[896,128]@float8_e8m0fnu (group=32)"
+    num_experts: 128
+    output: "N/A"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Flash MXFP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,4096]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,128]@float8_e8m0fnu (group=32)"
+    num_experts: 256
+    output: "N/A"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro MXFP8
+    parallelism: TP4PP2
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,224]@float8_e8m0fnu (group=32)"
+    num_experts: 256
+    output: "N/A"
+    note: "run_n=4 for TP4PP2"
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro MXFP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "mxfp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,224]@float8_e8m0fnu (group=32)"
+    num_experts: 256
+    output: "N/A"
+    note: null
+
+  # --- allgather_local_permute_fusion_with_scale: Block-FP8 ---
+  # (hidden=float8_e4m3fn, scale=float32, block=128)
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: Qwen3-235B Block-FP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "block_fp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 8
+      SYMM_NUM_EXPERTS: 128
+    input_hidden: "[896,4096]@float8_e4m3fn"
+    topk_weight: "[896,8]@float32"
+    topk_ids: "[896,8]@int32"
+    scales_input: "[896,32]@float32 (block=128)"
+    num_experts: 128
+    output: "N/A"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Flash Block-FP8
+    parallelism: TP4
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "block_fp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 4096
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,4096]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,32]@float32 (block=128)"
+    num_experts: 256
+    output: "N/A"
+    note: null
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro Block-FP8
+    parallelism: TP4PP2
+    nranks: 4
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "block_fp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,56]@float32 (block=128)"
+    num_experts: 256
+    output: "N/A"
+    note: "run_n=4 for TP4PP2"
+  - api: deep_symm.moe_tp.SymmBuffer.allgather_local_permute_fusion_with_scale
+    workload: DeepSeek V4 Pro Block-FP8
+    parallelism: TP8
+    nranks: 8
+    script: tests/test_symm_buffer_with_scale.py
+    extra_args: ["--scheme", "block_fp8"]
+    env:
+      SYMM_TOKENS_PER_RANK: 896
+      SYMM_HIDDEN_SIZE: 7168
+      SYMM_TOPK: 6
+      SYMM_NUM_EXPERTS: 256
+    input_hidden: "[896,7168]@float8_e4m3fn"
+    topk_weight: "[896,6]@float32"
+    topk_ids: "[896,6]@int32"
+    scales_input: "[896,56]@float32 (block=128)"
+    num_experts: 256
+    output: "N/A"
+    note: null

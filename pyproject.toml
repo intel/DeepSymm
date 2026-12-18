@@ -1,0 +1,63 @@
+# DeepSymm Python Project Configuration
+
+[project]
+name = "deep-symm"
+dynamic = ["version"]
+
+[tool.ruff]
+# Exclude common directories
+exclude = [
+    ".git",
+    ".venv",
+    "build",
+    "dist",
+    "*.egg-info",
+    "lint",
+]
+
+# Line length
+line-length = 120
+
+# Python version
+target-version = "py38"
+
+[tool.ruff.lint]
+# Enable specific rule sets
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    # "I" (isort) is disabled: import order is owned by PYFMT (usort), which conflicts with it
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "UP",  # pyupgrade
+]
+
+# Rules to ignore
+ignore = [
+    "E501",  # line too long (handled by formatter)
+    "B008",  # do not perform function calls in argument defaults
+    "C901",  # too complex
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]  # Allow unused imports in __init__.py
+"tests/**/*.py" = ["B011"]  # Allow assert False
+# Kept structurally identical to upstream DeepEP: per-iteration closures and `dict(...)` kwargs
+"tests/ep_v2/test_ep.py" = ["B011", "B023", "C408"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["deep_symm"]
+# Match usort (PYFMT linter): case-insensitive alphabetical order and merged `as` imports.
+order-by-type = false
+combine-as-imports = true
+no-lines-before = ["local-folder"]
+
+# Keep usort (PYFMT linter) in agreement with ruff's isort rules above.
+[tool.usort.known]
+first_party = ["deep_symm"]
+
+[tool.ruff.format]
+# Use single quotes
+quote-style = "double"
+indent-style = "space"
