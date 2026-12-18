@@ -1,0 +1,86 @@
+{
+  "v3_pure_K1": {
+    "frames": 81,
+    "gen_seconds": 176.0353,
+    "sharpness": 1.8413656949996948,
+    "mean": 40.44478743802155,
+    "std": 41.89875687972375,
+    "cos_vs_pure_mxfp8": 0.7717965313055767,
+    "bytes": 1354166,
+    "png": {
+      "first": "k1_v3_pure_first.png",
+      "middle": "k1_v3_pure_middle.png",
+      "last": "k1_v3_pure_last.png"
+    }
+  },
+  "v3_pure_K4": {
+    "frames": 81,
+    "gen_seconds": 179.3238,
+    "sharpness": 1.7151044607162476,
+    "mean": 43.04163008241169,
+    "std": 44.99912348752116,
+    "cos_vs_pure_mxfp8": 0.8339431366624448,
+    "bytes": 1271265,
+    "png": {
+      "first": "k4_v3_pure_first.png",
+      "middle": "k4_v3_pure_middle.png",
+      "last": "k4_v3_pure_last.png"
+    }
+  },
+  "v3_pure_K8": {
+    "frames": 81,
+    "gen_seconds": 184.0404,
+    "sharpness": 1.6420080661773682,
+    "mean": 42.730807130915636,
+    "std": 43.111810667647,
+    "cos_vs_pure_mxfp8": 0.855256553842354,
+    "bytes": 1252311,
+    "png": {
+      "first": "k8_v3_pure_first.png",
+      "middle": "k8_v3_pure_middle.png",
+      "last": "k8_v3_pure_last.png"
+    }
+  },
+  "fp8_K1": {
+    "frames": 81,
+    "gen_seconds": 213.77,
+    "sharpness": 1.7224807739257812,
+    "mean": 46.571131151406036,
+    "std": 55.38903151386794,
+    "cos_vs_pure_mxfp8": 0.6521567669766543,
+    "bytes": 972738,
+    "png": {
+      "first": "k1_fp8_first.png",
+      "middle": "k1_fp8_middle.png",
+      "last": "k1_fp8_last.png"
+    }
+  },
+  "fp8_K4": {
+    "frames": 81,
+    "gen_seconds": 216.657,
+    "sharpness": 1.75444495677948,
+    "mean": 45.746065730202616,
+    "std": 55.10816886090303,
+    "cos_vs_pure_mxfp8": 0.6459821624760953,
+    "bytes": 844131,
+    "png": {
+      "first": "k4_fp8_first.png",
+      "middle": "k4_fp8_middle.png",
+      "last": "k4_fp8_last.png"
+    }
+  },
+  "fp8_K8": {
+    "frames": 81,
+    "gen_seconds": 215.7752,
+    "sharpness": 1.6880004405975342,
+    "mean": 45.83645008144719,
+    "std": 54.4360497816731,
+    "cos_vs_pure_mxfp8": 0.6478028453299255,
+    "bytes": 820681,
+    "png": {
+      "first": "k8_fp8_first.png",
+      "middle": "k8_fp8_middle.png",
+      "last": "k8_fp8_last.png"
+    }
+  }
+}

@@ -1,8 +1,35 @@
 # Contributing
 
+Thank you for your interest in DeepSymm. This guide covers how to set up, check, and submit changes.
+
+## Getting started
+
+1. Follow [README.md](README.md) to set up the environment (oneAPI, PyTorch XPU) and build:
+   `python setup.py build_ext --inplace`.
+2. Create a topic branch from `main`; keep each PR focused on one change.
+
+## Testing
+
+- Tests live under `tests/`; run the ones relevant to your change, e.g.
+  `torchrun --nproc-per-node=<N> tests/<test>.py` for multi-rank tests (requires Intel XPU devices).
+- Add or update tests for new behavior and bug fixes, and include perf numbers for performance changes.
+
+## Commit messages and pull requests
+
+- Use a short imperative title with a scope prefix, e.g. `perf(ep_v2): optimize combine epilogue`,
+  and reference the PR/issue number where applicable.
+- Describe motivation, the approach, and how you validated it (tests, hardware used).
+- Update related docs under `docs/` and the README when behavior or build options change.
+- Code owners (`.github/CODEOWNERS`) are requested for review automatically.
+
+## Security
+
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in public issues.
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ### License
 
-<PROJECT NAME> is licensed under the terms in [LICENSE]<link to license file in repo>. By contributing to the project, you agree to the license and copyright terms therein and release your contribution under these terms.
+DeepSymm is licensed under the terms in [LICENSE](LICENSE). By contributing to the project, you agree to the license and copyright terms therein and release your contribution under these terms.
 
 ### Sign your work
 

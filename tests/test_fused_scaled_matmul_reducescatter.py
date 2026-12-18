@@ -1,0 +1,204 @@
+import argparse
+from contextlib import nullcontext
+
+import _bootstrap  # noqa: F401
+import torch
+import torch.distributed as dist
+from distributed_utils import init_distributed
+
+from deep_symm.async_tp import (  # usort: skip
+    _plain_scaled_matmul_reduce_scatter,
+    fused_scaled_matmul_reduce_scatter,
+)
+
+scale_mode_choices = ["tensor-wise", "row-wise"]
+
+parser = argparse.ArgumentParser(description="test_scaled_matmul_reducescatter")
+parser.add_argument("M", type=int, nargs="?", default=8192, help="M value")
+parser.add_argument("N", type=int, nargs="?", default=4096, help="N value")
+parser.add_argument("K", type=int, nargs="?", default=8192, help="K value")
+parser.add_argument(
+    "--rowwise", action="store_true", default=False, help="Use row-wise scaling instead of tensor-wise scaling"
+)
+parser.add_argument(
+    "--scale_mode",
+    choices=scale_mode_choices,
+    default=None,
+    help="Scale recipe; overrides --rowwise when specified",
+)
+
+args = parser.parse_args()
+
+print("M = ", args.M, flush=True)
+print("N = ", args.N, flush=True)
+print("K = ", args.K, flush=True)
+print("rowwise = ", args.rowwise, flush=True)
+
+BATCH = 1
+M = args.M
+N = args.N
+K = args.K
+scale_mode = args.scale_mode or ("row-wise" if args.rowwise else "tensor-wise")
+Loop = 20
+WARMUP = 10
+enable_profile = False
+
+rank, world_size, _ = init_distributed("29824")
+
+
+group_name = dist.group.WORLD.group_name
+
+# Determine FP8 type
+e4m3_type = torch.float8_e4m3fn
+
+
+def test_scaled_matmul_reducescatter(rank, world_size):
+    # todo: only need for accuracy check, otherwise performance loss
+    # torch.use_deterministic_algorithms(True, warn_only=True)
+
+    group = dist.group.WORLD
+    scatter_dim = 0
+
+    torch.manual_seed(42 + rank)
+    A = torch.rand(M, K, device="xpu", dtype=torch.bfloat16).to(e4m3_type)
+    B = torch.rand(N, K, device="xpu", dtype=torch.bfloat16).to(e4m3_type).T
+
+    if scale_mode == "row-wise":
+        A_scale = torch.full((M, 1), 0.1, device="xpu")
+        B_scale = torch.full((1, N), 0.1, device="xpu")
+    elif scale_mode == "tensor-wise":
+        A_scale = torch.tensor(0.1, device="xpu")
+        B_scale = torch.tensor(0.1, device="xpu")
+    else:
+        raise ValueError(f"Invalid scale_mode: {scale_mode}")
+
+    output_shape = [*A.shape[:-1], B.shape[1]]
+
+    print(f"[Rank {rank}] Initialized, A.shape={A.shape}, B.shape={B.shape}, scale_mode={scale_mode}", flush=True)
+
+    TIMED = Loop - WARMUP
+
+    begin_events_ref = [torch.xpu.Event(enable_timing=True) for _ in range(TIMED)]
+    end_events_ref = [torch.xpu.Event(enable_timing=True) for _ in range(TIMED)]
+    begin_events = [torch.xpu.Event(enable_timing=True) for _ in range(TIMED)]
+    end_events = [torch.xpu.Event(enable_timing=True) for _ in range(TIMED)]
+
+    if enable_profile:
+        prof = torch.profiler.profile(
+            activities=[
+                torch.profiler.ProfilerActivity.CPU,
+                torch.profiler.ProfilerActivity.XPU,
+            ]
+        )
+    else:
+        prof = nullcontext()
+
+    # -------- Fallback (scaled_gemm + reduce_scatter) --------
+    for _ in range(WARMUP):
+        output_0 = _plain_scaled_matmul_reduce_scatter(
+            A,
+            B,
+            A_scale,
+            B_scale,
+            "sum",
+            scatter_dim,
+            scatter_dim,
+            group.group_name,
+            output_shape,
+            out_dtype=torch.bfloat16,
+        )
+    torch.xpu.synchronize()
+    for i in range(TIMED):
+        begin_events_ref[i].record()
+        output_0 = _plain_scaled_matmul_reduce_scatter(
+            A,
+            B,
+            A_scale,
+            B_scale,
+            "sum",
+            scatter_dim,
+            scatter_dim,
+            group.group_name,
+            output_shape,
+            out_dtype=torch.bfloat16,
+        )
+        end_events_ref[i].record()
+    torch.xpu.synchronize()
+    print("Start to call fused_scaled_matmul_reduce_scatter", flush=True)
+
+    # -------- Symm ops (scaled_gemm + reduce_scatter) --------
+    for _ in range(WARMUP):
+        output_1 = fused_scaled_matmul_reduce_scatter(
+            A,
+            B,
+            A_scale,
+            B_scale,
+            "sum",
+            scatter_dim,
+            scatter_dim,
+            group.group_name,
+            output_shape,
+            out_dtype=torch.bfloat16,
+        )
+    torch.xpu.synchronize()
+    with prof:
+        for i in range(TIMED):
+            begin_events[i].record()
+            output_1 = fused_scaled_matmul_reduce_scatter(
+                A,
+                B,
+                A_scale,
+                B_scale,
+                "sum",
+                scatter_dim,
+                scatter_dim,
+                group.group_name,
+                output_shape,
+                out_dtype=torch.bfloat16,
+            )
+            end_events[i].record()
+        torch.xpu.synchronize()
+
+    # -------- Print results --------
+    latencies_ref = [b.elapsed_time(e) for b, e in zip(begin_events_ref, end_events_ref)]
+    latencies = [b.elapsed_time(e) for b, e in zip(begin_events, end_events)]
+
+    # -------- Accuracy check --------
+    atol = 5e-1
+    rtol = 1e-1
+    max_diff = (output_0 - output_1).abs().max().item()
+    mean_diff = (output_0 - output_1).abs().mean().item()
+    print(f"[Rank {rank}] Accuracy: max_diff={max_diff}, mean_diff={mean_diff}", flush=True)
+    assert torch.allclose(output_0, output_1, atol=atol, rtol=rtol), (
+        f"[Rank {rank}] Accuracy check FAILED: max_diff={max_diff}, mean_diff={mean_diff} (atol={atol}, rtol={rtol})"
+    )
+
+    # -------- Print results --------
+    latencies_ref = [b.elapsed_time(e) for b, e in zip(begin_events_ref, end_events_ref)]
+    latencies = [b.elapsed_time(e) for b, e in zip(begin_events, end_events)]
+
+    if enable_profile:
+        if rank == 0:
+            print(prof.key_averages().table(sort_by="self_xpu_time_total"))
+        prof.export_chrome_trace(
+            "./profile_kineto_trace_scaled_reduce_scatter_M"
+            + str(M)
+            + "_N"
+            + str(N)
+            + "_K"
+            + str(K)
+            + "_rank"
+            + str(rank)
+            + ".json"
+        )
+
+    dist.destroy_process_group()
+    print(
+        f"[Fallback time in rank {rank}]: average time = {sum(latencies_ref) / len(latencies_ref)} detail lists = {latencies_ref} ms"
+    )
+    print(
+        f"[Symm ops time in rank {rank}]: average time = {sum(latencies) / len(latencies)} detail lists =  {latencies} ms"
+    )
+
+
+test_scaled_matmul_reducescatter(rank, world_size)

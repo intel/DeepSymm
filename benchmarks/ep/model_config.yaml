@@ -1,0 +1,69 @@
+# EP Benchmark Config
+#
+# Single source of truth for the cases `run.sh` executes; add/remove/change a
+# case here only. `tools/print_model_config.py` turns the `ep` table into TSV
+# rows that `run.sh` loops over.
+#
+# Field reference (ep entries)
+# ----------------------------
+#   workload     logical workload name (e.g. "GLM-5.3-Flash")
+#   nranks       number of EP ranks (processes / XPUs); num_experts must be
+#                divisible by nranks
+#   script       test entrypoint, relative to repo root: tests/ep_v2/test_ep.py
+#                (EP v2 `EPBuffer`; one launch per format x tokens, run with
+#                --test-first-only --ignore-local-traffic --allow-hybrid-mode 0
+#                --defer-epilogue 0, kernel times from PTI/kineto)
+#   hidden       hidden size
+#   topk         experts per token
+#   num_experts  total experts
+#   tokens       list of tokens-per-rank values (one launch each)
+#   formats      dispatch formats: mxfp8 (native EP v2 backend for <8 ranks,
+#                Mega for 8) / mxfp4 (always the Mega backend). Combine is
+#                always BF16.
+#   extra_args   extra CLI flags appended to the script invocation (list)
+#   note         free-text annotation shown in report titles (null if none)
+
+ep:
+  - workload: DeepSeek-V4.1-Pro
+    nranks: 8
+    script: tests/ep_v2/test_ep.py
+    hidden: 7168
+    topk: 6
+    num_experts: 256
+    tokens: [1, 16, 64, 256, 1024, 4096, 8192]
+    formats: [mxfp8, mxfp4]
+    extra_args: []
+    note: null
+
+  - workload: DeepSeek-V4.1-Flash
+    nranks: 8
+    script: tests/ep_v2/test_ep.py
+    hidden: 5120
+    topk: 6
+    num_experts: 384
+    tokens: [1, 16, 64, 256, 1024, 4096, 8192]
+    formats: [mxfp8, mxfp4]
+    extra_args: []
+    note: null
+
+  - workload: GLM-5.3-Flash
+    nranks: 4
+    script: tests/ep_v2/test_ep.py
+    hidden: 4096
+    topk: 8
+    num_experts: 288
+    tokens: [1, 16, 64, 256, 1024, 4096, 8192]
+    formats: [mxfp8, mxfp4]
+    extra_args: []
+    note: null
+
+  - workload: Qwen3.8-Flash-Next
+    nranks: 2
+    script: tests/ep_v2/test_ep.py
+    hidden: 2560
+    topk: 10
+    num_experts: 512
+    tokens: [1, 16, 64, 256, 1024, 4096, 8192]
+    formats: [mxfp8, mxfp4]
+    extra_args: []
+    note: null
